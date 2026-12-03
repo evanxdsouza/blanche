@@ -19,6 +19,7 @@ const BUCKETS = [
   ['reject', 'Reject'],
   ['fraud', 'Fraud'],
   ['clean', 'Looks clean'],
+  ['resub', 'Resubmitted'],
   ['unscanned', 'Unscanned'],
   ['all', 'All'],
 ];
@@ -201,7 +202,10 @@ $('#queue').addEventListener('change', () => { state.analyses.clear(); loadQueue
 
 function summary(item) {
   const a = state.analyses.get(item.id);
-  if (a) return { verdict: a.verdict, easy: a.easy, top: a.top };
+  if (a) {
+    const r = a.resubmission;
+    return { verdict: a.verdict, easy: a.easy, top: a.top, resub: r ? { fixed: r.fixed, total: r.total, allFixed: r.allFixed } : null, reship: !!a.reship };
+  }
   return item.analysis;
 }
 
@@ -211,6 +215,7 @@ function inBucket(item, bucket) {
   if (bucket === 'unscanned') return !s;
   if (!s) return false;
   if (bucket === 'easy') return s.easy;
+  if (bucket === 'resub') return !!(s.resub || s.reship);
   return s.verdict === bucket;
 }
 
@@ -246,7 +251,9 @@ function render() {
       onkeydown: (e) => { if (e.key === 'Enter') select(i.id); },
     },
     el('span', { class: 't' }, i.title || '(untitled)'),
-    el('span', { class: 'v' }, s ? [s.easy ? el('span', { class: 'tag easy' }, 'easy') : null, ' ', el('span', { class: `tag ${s.verdict}` }, VERDICT_LABEL[s.verdict])] : el('span', { class: 'tag none' }, '—')),
+    el('span', { class: 'v' }, s ? [
+      s.resub && s.resub.total ? el('span', { class: `tag ${s.resub.allFixed ? 'clean' : 'warn'}`, title: 'Requested fixes done since the last changes request' }, `fixed ${s.resub.fixed}/${s.resub.total}`) : null, ' ',
+      s.easy ? el('span', { class: 'tag easy' }, 'easy') : null, ' ', el('span', { class: `tag ${s.verdict}` }, VERDICT_LABEL[s.verdict])] : el('span', { class: 'tag none' }, '—')),
     el('span', { class: 'm' }, `${i.username} · ${hours(i.seconds)}${(i.platforms || []).length ? ` · ${i.platforms.join(', ')}` : ''}${claimed}${s && s.top ? ` · ${s.top}` : ''}`));
   }));
 }
@@ -374,9 +381,14 @@ function renderDetail() {
       el('dt', {}, 'Description'), el('dd', {}, s.description || '—'),
       el('dt', {}, 'Ship notes'), el('dd', {}, s.shipNotes || '—')),
     s.screenshotUrl ? el('img', { class: 'shot', src: s.screenshotUrl, alt: 'Ship screenshot', loading: 'lazy', referrerpolicy: 'no-referrer', onerror: (e) => e.target.remove() }) : null,
-    r.readmeExcerpt ? el('details', { class: 'readme' }, el('summary', {}, 'README'), el('pre', {}, r.readmeExcerpt)) : null);
+    readmeView(r));
 
-  $('#detail').replaceChildren(backBar(), head, links, el('div', { class: 'grid' }, el('div', {}, reshipCard(a), findings, facts), decideCard(a, tab)), evidenceCard(a), historyCard(a));
+  const keepScroll = $('#detail').scrollTop;
+  $('#detail').replaceChildren(backBar(), head, links, el('div', { class: 'grid' },
+    el('div', {}, reshipCard(a) || resubmissionCard(a), findings, facts, timelineCard(a), filesCard(a)),
+    el('div', { class: 'side-col' }, decideCard(a, tab), checklistCard(a))), evidenceCard(a), historyCard(a));
+  $('#detail').scrollTop = keepScroll;
+  syncToggles();
 }
 
 // ---------- re-ships ----------
@@ -403,6 +415,7 @@ function reshipCard(a) {
           el('span', { class: 'tn' }, [t.titles.length ? t.titles.join(' · ') : null, t.now].filter(Boolean).join(' — ')));
       }))
       : el('p', { class: 'muted small' }, "Blanche couldn't tell what was asked from the note, so read it and check by hand."),
+    resubmissionSection(a),
     el('div', { class: 'rsince' }, r.noCommitsSince ? el('span', { class: 'tag changes' }, 'No commits since the request') : null, ' ', sinceBtn),
     r.earlier.length ? el('details', { class: 'earlier' }, el('summary', {}, `Earlier decisions (${r.earlier.length})`),
       el('ul', {}, r.earlier.map((x) => el('li', {}, el('strong', {}, x.label), ` · ${when(x.at)}${x.reviewer ? ` · ${x.reviewer}` : ''}`,
@@ -672,10 +685,15 @@ function findingRow(a, f) {
   }
   return el('li', { class: `${f.verdict}${f.ignored ? ' ignored' : ''}` },
     el('div', { class: 'ft' }, el('span', { class: `tag ${f.verdict}` }, VERDICT_LABEL[f.verdict]), el('span', { class: 'fx' }, f.title),
-      el('span', { class: 'conf' }, f.confidence), f.ignored ? el('span', { class: 'tag none' }, 'ignored') : null, act),
+      el('span', { class: 'conf' }, f.confidence), f.ignored ? el('span', { class: 'tag none' }, 'ignored') : null,
+      f.repeat ? el('span', { class: 'tag changes', title: 'Blanche asked for this in the last changes request too' }, 'asked before') : null, act),
     f.ignored && f.ignored.reason ? el('div', { class: 'fd' }, `Ignored: ${f.ignored.reason}`) : null,
     f.detail ? el('div', { class: 'fd' }, f.detail) : null,
-    f.guideline ? el('div', { class: 'fg' }, ext(f.guideline.url, f.guideline.title)) : null);
+    f.guideline ? el('div', { class: 'fg' }, ext(f.guideline.url, f.guideline.title)) : null,
+    // adds or drops the finding's line in the note without touching the rest of it
+    ['changes', 'reject'].includes(state.verdictTab) && f.note && !f.ignored ? el('label', { class: 'innote' },
+      el('input', { type: 'checkbox', 'data-line': BlancheLib.bullet(f.note), onchange: (e) => toggleLine(e.target) }),
+      'In the note') : null);
 }
 
 async function setIgnore(a, findingId, ignore, reason) {
@@ -688,25 +706,60 @@ async function setIgnore(a, findingId, ignore, reason) {
   } catch (e) { toast(e.message, true); }
 }
 
+// ---------- note lines and drafts ----------
+function syncToggles() {
+  const note = document.getElementById('note');
+  document.querySelectorAll('input[data-line]').forEach((box) => { box.checked = !!note && BlancheLib.hasLine(note.value, box.dataset.line); });
+}
+function toggleLine(box) {
+  const note = document.getElementById('note');
+  if (!note) return;
+  note.value = box.checked ? BlancheLib.addLine(note.value, box.dataset.line) : BlancheLib.dropLine(note.value, box.dataset.line);
+  note.dispatchEvent(new Event('input'));
+}
+// finding ids whose line is in the note: saved with a changes request to check the next ship against
+function findingIdsIn(a, text) {
+  return a.findings.filter((f) => f.note && BlancheLib.hasLine(text, BlancheLib.bullet(f.note))).map((f) => f.id);
+}
+
 function decideCard(a, tab) {
   const dry = state.status.dryRun;
   const tabs = el('div', { class: 'tabs', role: 'group', 'aria-label': 'Decision' },
     [['approve', 'Approve'], ['changes', 'Request changes'], ['reject', 'Reject'], ['fraud', 'Move to fraud']].map(([k, label]) =>
       el('button', { class: k === 'approve' ? 'clean' : k, 'aria-pressed': String(tab === k), onclick: () => { state.verdictTab = k; renderDetail(); } }, label)));
   if (tab === 'approve') return el('div', { class: 'card decide' }, el('h3', {}, 'Decide'), tabs, approveForm(a));
+  const drafted = a.notes[tab] || '';
+  const key = BlancheLib.draftKey(a.sid, tab);
+  const saved = stored(key);
   const note = el('textarea', { id: 'note', 'aria-label': tab === 'fraud' ? 'Move note' : 'Note to the player' });
-  note.value = a.notes[tab] || '';
+  note.value = saved ? saved.note : drafted;
   const internal = tab === 'fraud' ? null : el('textarea', { id: 'internal', class: 'small', 'aria-label': 'Internal note' });
+  if (internal) internal.value = saved ? saved.internal || '' : '';
+  const restored = el('div', { class: 'restored', hidden: !saved || saved.note === drafted || null },
+    'Your edited draft from before. ',
+    el('button', { class: 'link', onclick: () => {
+      note.value = drafted; if (internal) internal.value = '';
+      saveDraft(); syncToggles(); restored.hidden = true;
+    } }, 'Use Blanche\'s draft'));
+  const saveDraft = () => {
+    const iv = internal ? internal.value : '';
+    store(key, note.value === drafted && !iv ? null : { note: note.value, internal: iv, at: Date.now() });
+  };
+  note.addEventListener('input', () => { saveDraft(); syncToggles(); });
+  if (internal) internal.addEventListener('input', saveDraft);
   const problems = a.problems[tab] || [];
   const out = el('div');
-  const btn = el('button', { class: 'primary', onclick: () => decide(a, tab, { note: note.value, internalNote: internal && internal.value }, btn, out) },
+  const btn = el('button', { class: 'primary', id: 'decide-btn', onclick: () => decide(a, tab, { note: note.value, internalNote: internal && internal.value }, btn, out) },
     `${dry ? 'Preview' : 'Send'} ${tab === 'changes' ? 'changes' : tab === 'reject' ? 'rejection' : 'to fraud'}`);
+  const unchecked = uncheckedCount(a);
   return el('div', { class: 'card decide' }, el('h3', {}, 'Decide'), tabs,
     problems.length ? el('div', { class: 'problems' }, `Terra won't take this right now: ${problems.join('; ')}.`) : null,
     tab === 'reject' ? el('div', { class: 'problems' }, 'A rejection is final: the player can\'t reship this project.') : null,
-    el('label', { for: 'note' }, tab === 'fraud' ? 'Move note (for the fraud team)' : 'Note to the player'), note,
-    internal ? [el('label', { for: 'internal' }, 'Internal note (staff only, optional)'), internal] : null,
-    el('div', { class: 'act' }, btn, el('span', { class: 'hint' }, dry ? 'Dry run: shows the requests without sending them.' : 'Live: claims the ship and sends the decision to Terra.')),
+    el('label', { for: 'note' }, tab === 'fraud' ? 'Move note (for the fraud team)' : 'Note to the player',
+      el('span', { class: 'opt' }, ' · type / for a snippet')), attachSnippets(note, () => { saveDraft(); syncToggles(); }), restored,
+    internal ? [el('label', { for: 'internal' }, 'Internal note (staff only, optional)'), attachSnippets(internal, saveDraft)] : null,
+    el('div', { class: 'act' }, btn, el('span', { class: 'hint' }, dry ? 'Dry run: shows the requests without sending them.' : 'Live: claims the ship and sends the decision to Terra.',
+      unchecked ? ` ${unchecked} checklist item${unchecked === 1 ? '' : 's'} not ticked.` : '')),
     out);
 }
 
@@ -797,7 +850,7 @@ async function decide(a, verdict, input, btn, out) {
         deflationSeconds: Math.round(Number(input.deflationHours || 0) * 3600), deflationReason: input.deflationReason, videoId: input.videoId,
       } };
     } else {
-      body = { verdict, note: input.note, internalNote: input.internalNote, dryRun: dry, evidenceVersion: a.evidenceVersion };
+      body = { verdict, note: input.note, internalNote: input.internalNote, dryRun: dry, evidenceVersion: a.evidenceVersion, findingIds: findingIdsIn(a, input.note) };
     }
     btn.textContent = label;
     const r = await api(`/api/decide/${a.sid}`, { method: 'POST', body });
@@ -809,6 +862,7 @@ async function decide(a, verdict, input, btn, out) {
     } else {
       toast(`${{ fraud: 'Moved to fraud', reject: 'Rejected', changes: 'Changes requested', approve: 'Approved' }[verdict]}: ${a.ship.title}`);
       drafts.delete(a.sid);
+      forgetShip(a.sid);
       state.items = state.items.filter((i) => i.id !== a.sid);
       state.analyses.delete(a.sid);
       const next = visible()[0];
@@ -825,37 +879,49 @@ async function rescan(sid) {
 }
 
 // ---------- keyboard ----------
+function openLink(which) {
+  const l = state.analyses.get(state.selected)?.links?.[which];
+  if (l) window.open(l, '_blank', 'noopener');
+}
 document.addEventListener('keydown', (e) => {
-  if (e.target.closest('input, textarea, select, dialog') || e.metaKey || e.ctrlKey || e.altKey) return;
+  const action = BlancheLib.actionFor(e, keyOverrides());
+  if (!action) return;
+  const typing = e.target.closest('input, textarea, select');
+  if (e.target.closest('dialog')) return;
+  if (typing && !BlancheLib.worksWhileTyping(BlancheLib.bindings(keyOverrides())[action])) return;
   const rows = visible();
   const idx = rows.findIndex((i) => i.id === state.selected);
-  if (e.key === 'j' && rows.length) select(rows[Math.min(rows.length - 1, idx + 1)].id);
-  else if (e.key === 'k' && rows.length) select(rows[Math.max(0, idx - 1)].id);
-  else if (e.key === 's') scan();
-  else if (e.key === 'r' && state.selected) rescan(state.selected);
-  else if (e.key === 'i' && state.selected) {
+  const tabs = { tabChanges: 'changes', tabReject: 'reject', tabFraud: 'fraud' };
+  if (action === 'next' && rows.length) select(rows[Math.min(rows.length - 1, idx + 1)].id);
+  else if (action === 'prev' && rows.length) select(rows[Math.max(0, idx - 1)].id);
+  else if (action === 'scan') scan();
+  else if (action === 'rescan' && state.selected) rescan(state.selected);
+  else if (action === 'verlock' && state.selected) openLink('verlock');
+  else if (action === 'terra' && state.selected) openLink('terra');
+  else if (tabs[action] && state.selected) { state.verdictTab = tabs[action]; renderDetail(); }
+  else if (action === 'ignoreTop' && state.selected) {
     // ignore the top finding that still counts: opens its reason box
     const b = [...document.querySelectorAll('.findings li:not(.ignored) .fa button.link')].find((x) => x.textContent === 'Ignore');
     if (!b) { toast('Nothing left to ignore on this ship.'); return e.preventDefault(); }
     b.click();
-  } else if (e.key === 'a' && state.selected) {
+  } else if (action === 'tabApprove' && state.selected) {
     state.verdictTab = 'approve'; renderDetail();
     document.querySelector('.approve-form')?.scrollIntoView({ block: 'nearest' });
     (document.querySelector('#review') || document.querySelector('#video'))?.focus();
-  } else if (e.key === 'n' && state.selected) {
+  } else if (action === 'focusNote' && document.getElementById('note')) document.getElementById('note').focus();
+  else if ((action === 'send' || action === 'sendTyping') && state.selected) {
     // press the decision button: in dry run that previews, live it sends and moves to the next ship
     const b = document.querySelector('.decide .act button.primary');
     if (!b || b.disabled) { toast(b ? 'Fix what the Decide card lists first.' : 'Nothing to send.', true); return e.preventDefault(); }
     b.click();
-  }
-  else if (e.key === 'v' && state.selected) {
-    const l = state.analyses.get(state.selected)?.links?.verlock;
-    if (l) window.open(l, '_blank', 'noopener');
-  } else return;
+  } else if (action === 'help') openKeys();
+  else return;
   e.preventDefault();
-  document.querySelector(`#list li[data-id="${state.selected}"]`)?.scrollIntoView({ block: 'nearest' });
+  if (action === 'next' || action === 'prev') document.querySelector(`#list li[data-id="${state.selected}"]`)?.scrollIntoView({ block: 'nearest' });
 });
 
-(async () => {
+// panels.js loads after this file, so start once every script has run
+document.addEventListener('DOMContentLoaded', async () => {
+  renderKeyHints();
   try { await loadStatus(); await loadQueue(); } catch (e) { toast(e.message, true); }
-})();
+});
