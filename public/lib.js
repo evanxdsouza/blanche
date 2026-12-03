@@ -181,6 +181,43 @@
     return binding.split('+').map((p) => ({ mod: mac ? '⌘' : 'Ctrl', alt: mac ? '⌥' : 'Alt', shift: '⇧', Enter: '↵', ' ': 'Space', ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→' }[p] || p)).join(mac ? '' : '+');
   }
 
+  // ---------- submission date filter ----------
+  // filter: { preset, from, to }. from/to are datetime-local strings ("2026-12-01T09:30"), read as local time.
+  const DATE_PRESETS = [
+    ['any', 'Submitted any time'],
+    ['24h', 'Last 24 hours'],
+    ['3d', 'Last 3 days'],
+    ['7d', 'Last 7 days'],
+    ['older3d', 'Older than 3 days'],
+    ['older7d', 'Older than 7 days'],
+    ['custom', 'Between dates…'],
+  ];
+  const HOUR = 3600e3;
+
+  // -> { from, to } in ms (either may be null), or null when nothing is filtered
+  function dateRange(filter, now) {
+    const f = filter || {};
+    const back = { '24h': 24, '3d': 72, '7d': 168 }[f.preset];
+    if (back) return { from: now - back * HOUR, to: null };
+    const older = { older3d: 72, older7d: 168 }[f.preset];
+    if (older) return { from: null, to: now - older * HOUR };
+    if (f.preset === 'custom') {
+      const from = f.from ? Date.parse(f.from) : NaN;
+      const to = f.to ? Date.parse(f.to) : NaN;
+      if (!Number.isFinite(from) && !Number.isFinite(to)) return null;
+      return { from: Number.isFinite(from) ? from : null, to: Number.isFinite(to) ? to : null };
+    }
+    return null;
+  }
+
+  function inDateRange(iso, filter, now) {
+    const r = dateRange(filter, now);
+    if (!r) return true;
+    const t = Date.parse(iso);
+    if (!Number.isFinite(t)) return false;
+    return (r.from == null || t >= r.from) && (r.to == null || t <= r.to);
+  }
+
   // ---------- local drafts (from ari's draftAutosave) ----------
   const DRAFT_PREFIX = 'blanche:draft:';
   const draftKey = (sid, tab) => `${DRAFT_PREFIX}${sid}:${tab}`;
@@ -202,6 +239,7 @@
     hasLine, addLine, dropLine, bullet,
     snippetQuery, matchSnippets, expandSnippet, SNIPPET_NAME,
     buildFileTree, trackOf, checklistFor,
+    DATE_PRESETS, dateRange, inDateRange,
     SHORTCUTS, bindingOf, bindings, actionFor, worksWhileTyping, prettyKey,
     draftKey, pruneDrafts,
   };

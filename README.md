@@ -77,6 +77,12 @@ slow hosts and video demos for software.
 
 ![Fraud bucket in dark mode: danger flag and a burst of commits, with the move note filled in](docs/screenshots/fraud-dark.png)
 
+## Finding ships
+
+Above the list, filter by title or user, and by when the ship was submitted: the last 24 hours, 3 or
+7 days, older than 3 or 7 days, or between two dates and times. The bucket counts follow the date
+filter, which is remembered in the browser. Each row shows how long ago the ship was submitted.
+
 ## Reviewing a ship
 
 Several of these come from [ari](https://github.com/hackclub/ari), Hack Club's review platform.

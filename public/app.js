@@ -9,6 +9,7 @@ const state = {
   bucket: 'easy',
   selected: null,
   search: '',
+  dates: savedDates(), // submission date filter: { preset, from, to }
   scanning: false,
   verdictTab: null,
 };
@@ -219,9 +220,32 @@ function inBucket(item, bucket) {
   return s.verdict === bucket;
 }
 
+// ---------- submission date filter ----------
+function savedDates() {
+  try { return JSON.parse(localStorage.getItem('blanche:dates')) || { preset: 'any' }; } catch { return { preset: 'any' }; }
+}
+const inDates = (i) => BlancheLib.inDateRange(i.queuedAt, state.dates, Date.now());
+const datesActive = () => !!BlancheLib.dateRange(state.dates, Date.now());
+function setDates(next) {
+  state.dates = { ...state.dates, ...next };
+  try { localStorage.setItem('blanche:dates', JSON.stringify(state.dates)); } catch {}
+  $('#date-custom').hidden = state.dates.preset !== 'custom';
+  $('#date-preset').classList.toggle('on', datesActive());
+  render();
+}
+$('#date-preset').replaceChildren(...BlancheLib.DATE_PRESETS.map(([k, label]) => el('option', { value: k }, label)));
+$('#date-preset').value = state.dates.preset || 'any';
+$('#date-from').value = state.dates.from || '';
+$('#date-to').value = state.dates.to || '';
+$('#date-custom').hidden = state.dates.preset !== 'custom';
+$('#date-preset').classList.toggle('on', datesActive());
+$('#date-preset').addEventListener('change', (e) => setDates({ preset: e.target.value }));
+$('#date-from').addEventListener('change', (e) => setDates({ from: e.target.value }));
+$('#date-to').addEventListener('change', (e) => setDates({ to: e.target.value }));
+
 function visible() {
   const q = state.search.toLowerCase();
-  return state.items.filter((i) => inBucket(i, state.bucket) &&
+  return state.items.filter((i) => inBucket(i, state.bucket) && inDates(i) &&
     (!q || `${i.title} ${i.username}`.toLowerCase().includes(q)));
 }
 
@@ -230,13 +254,14 @@ function render() {
   nav.replaceChildren(...BUCKETS.map(([k, label]) => el('button', {
     'aria-pressed': String(state.bucket === k),
     onclick: () => { state.bucket = k; render(); },
-  }, label, el('span', { class: 'n' }, state.items.filter((i) => inBucket(i, k)).length))));
+  }, label, el('span', { class: 'n' }, state.items.filter((i) => inDates(i) && inBucket(i, k)).length))));
 
   const list = $('#list');
   const rows = visible();
   if (!rows.length) {
     const msg = !state.items.length ? 'The queue is empty.'
       : state.bucket === 'unscanned' ? 'Everything is scanned.'
+      : datesActive() && !state.items.some(inDates) ? 'No ships were submitted in that time.'
       : state.items.every((i) => !summary(i)) ? 'Press "Scan queue" to sort ships into buckets.'
       : 'Nothing in this bucket.';
     list.replaceChildren(el('li', { class: 'empty-row' }, msg));
@@ -254,7 +279,8 @@ function render() {
     el('span', { class: 'v' }, s ? [
       s.resub && s.resub.total ? el('span', { class: `tag ${s.resub.allFixed ? 'clean' : 'warn'}`, title: 'Requested fixes done since the last changes request' }, `fixed ${s.resub.fixed}/${s.resub.total}`) : null, ' ',
       s.easy ? el('span', { class: 'tag easy' }, 'easy') : null, ' ', el('span', { class: `tag ${s.verdict}` }, VERDICT_LABEL[s.verdict])] : el('span', { class: 'tag none' }, '—')),
-    el('span', { class: 'm' }, `${i.username} · ${hours(i.seconds)}${(i.platforms || []).length ? ` · ${i.platforms.join(', ')}` : ''}${claimed}${s && s.top ? ` · ${s.top}` : ''}`));
+    el('span', { class: 'm', title: i.queuedAt ? `Submitted ${new Date(i.queuedAt).toLocaleString()}` : null },
+      `${i.username} · ${hours(i.seconds)}${i.queuedAt ? ` · ${ago(i.queuedAt)}` : ''}${(i.platforms || []).length ? ` · ${i.platforms.join(', ')}` : ''}${claimed}${s && s.top ? ` · ${s.top}` : ''}`));
   }));
 }
 

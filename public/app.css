@@ -373,3 +373,8 @@ dialog h4 { margin: 16px 0 6px; }
 .lib-row.check { grid-template-columns: 1fr 120px auto; }
 .md h1, .md h2, .md h3, .md h4, .md h5, .md h6 { text-transform: none; letter-spacing: normal; color: var(--ink); margin: 14px 0 6px; }
 @media (max-width: 1100px) { .side-col { position: static; } }
+.dates { margin: -2px 12px 10px; display: flex; flex-direction: column; gap: 6px; }
+.dates select.on { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.date-custom { display: flex; gap: 6px; flex-wrap: wrap; }
+.date-custom label { display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); flex: 1 1 150px; }
+.date-custom input { flex: 1; min-width: 0; font-size: 12px; }

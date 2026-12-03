@@ -34,6 +34,13 @@
     <aside class="side">
       <nav id="buckets" class="buckets" aria-label="Buckets"></nav>
       <input id="search" type="search" placeholder="Filter by title or user" aria-label="Filter">
+      <div class="dates">
+        <select id="date-preset" aria-label="Submitted"></select>
+        <div id="date-custom" class="date-custom" hidden>
+          <label>From <input id="date-from" type="datetime-local"></label>
+          <label>To <input id="date-to" type="datetime-local"></label>
+        </div>
+      </div>
       <ol id="list" class="list"></ol>
     </aside>
     <section id="detail" class="detail">

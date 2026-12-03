@@ -185,3 +185,28 @@ test('a line added to an emptied list goes back under the intro', () => {
   assert.equal(L.addLine('Please fix:\n\n\nThen reship.', '- x'), 'Please fix:\n\n- x\n\nThen reship.');
   assert.equal(L.addLine('Please fix:\nThen reship.', '- x'), 'Please fix:\n- x\n\nThen reship.');
 });
+
+test('submission date filter: presets, custom range, and unknown dates', () => {
+  const now = Date.parse('2026-12-03T12:00:00Z');
+  const hoursAgo = (h) => new Date(now - h * 3600e3).toISOString();
+  const keep = (filter, h) => L.inDateRange(hoursAgo(h), filter, now);
+  assert.equal(keep({ preset: 'any' }, 500), true);
+  assert.equal(keep(undefined, 500), true);
+  assert.equal(keep({ preset: '24h' }, 23), true);
+  assert.equal(keep({ preset: '24h' }, 25), false);
+  assert.equal(keep({ preset: '7d' }, 160), true);
+  assert.equal(keep({ preset: 'older3d' }, 71), false);
+  assert.equal(keep({ preset: 'older3d' }, 73), true);
+  assert.equal(keep({ preset: 'older7d' }, 169), true);
+  // custom: either end may be left open; both empty filters nothing
+  const from = new Date(now - 48 * 3600e3);
+  const local = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60e3).toISOString().slice(0, 16);
+  assert.equal(keep({ preset: 'custom', from: local(from) }, 47), true);
+  assert.equal(keep({ preset: 'custom', from: local(from) }, 49), false);
+  assert.equal(keep({ preset: 'custom', to: local(from) }, 49), true);
+  assert.equal(keep({ preset: 'custom', from: local(from), to: local(new Date(now - 24 * 3600e3)) }, 12), false);
+  assert.equal(L.dateRange({ preset: 'custom', from: '', to: '' }, now), null);
+  // a ship without a submission time only shows while nothing is filtered
+  assert.equal(L.inDateRange(null, { preset: '24h' }, now), false);
+  assert.equal(L.inDateRange(null, { preset: 'any' }, now), true);
+});
