@@ -1,6 +1,17 @@
 // Gathers everything about one ship (Terra + GitHub + the live demo link), runs the rules,
 // and builds the requests for a decision.
 const { evaluate, composeNote, classifyDemo } = require('./rules');
+const { compareRound } = require('./rounds');
+const { buildTimeline, pastShips } = require('./timeline');
+
+// One slow host can't hold up a whole scan: past the limit the check counts as failed.
+function withTimeout(work, ms, fallback) {
+  let timer;
+  return Promise.race([
+    Promise.resolve(work).catch((e) => fallback(e)),
+    new Promise((r) => { timer = setTimeout(() => r(fallback(new Error(`no answer in ${Math.round(ms / 1000)}s`))), ms); }),
+  ]).finally(() => clearTimeout(timer));
+}
 
 function buildCase(d, repo, demoCheck) {
   const s = d.shipment || {};
@@ -70,7 +81,9 @@ function decisionSteps(d, verdict, { note, internalNote }) {
 }
 
 class Analyzer {
-  constructor({ terra, github, checkDemo, settings }) {
+  constructor({ terra, github, checkDemo, settings, rounds, timeouts = {} }) {
+    this.rounds = rounds || null;
+    this.timeouts = { github: 45000, demo: 45000, ...timeouts };
     this.terra = terra;
     this.github = github;
     this.checkDemo = checkDemo;
@@ -84,12 +97,29 @@ class Analyzer {
     const p = d.project || {};
     const demo = classifyDemo(p.demoUrl);
     const [repo, demoCheck] = await Promise.all([
-      p.codeUrl ? this.github.repo(p.codeUrl) : Promise.resolve({ status: 'none' }),
-      ['web', 'binary', 'store', 'video'].includes(demo.kind) ? this.checkDemo(demo.url) : Promise.resolve(null),
+      p.codeUrl
+        ? withTimeout(this.github.repo(p.codeUrl), this.timeouts.github, (e) => ({ status: 'error', error: `GitHub: ${e.message}` }))
+        : Promise.resolve({ status: 'none' }),
+      ['web', 'binary', 'store', 'video'].includes(demo.kind)
+        ? withTimeout(this.checkDemo(demo.url), this.timeouts.demo, (e) => ({ status: 'timeout', broken: true, confident: false, error: e.message }))
+        : Promise.resolve(null),
     ]);
     const c = buildCase(d, repo, demoCheck);
     const opts = this.settings();
     const result = evaluate(c, opts);
+    const resubmission = compareRound({
+      sid, saved: this.rounds ? this.rounds.latest(c.projectId) : null, decisions: d.decisions,
+      findings: result.findings, repo, demoCheck,
+    });
+    if (resubmission) {
+      const open = new Set(resubmission.items.filter((i) => i.status === 'open').map((i) => i.id));
+      for (const f of result.findings) if (open.has(f.id)) f.repeat = true;
+      if (resubmission.allFixed) {
+        result.findings.push({ id: 'fixes-done', verdict: 'warn', confidence: 'high',
+          title: `All ${resubmission.total} requested fix${resubmission.total === 1 ? ' is' : 'es are'} done`,
+          detail: 'Everything Blanche asked for last round is gone now. Check the rest and decide.', note: '' });
+      }
+    }
     const out = {
       sid,
       analyzedAt: new Date().toISOString(),
@@ -100,6 +130,11 @@ class Analyzer {
         codeUrl: c.codeUrl, demoUrl: c.demoUrl, screenshotUrl: c.screenshotUrl, isUpdate: c.isUpdate,
         changesRounds: c.changesRounds, projectId: c.projectId,
       },
+      resubmission,
+      timeline: buildTimeline(d),
+      pastShips: pastShips(d),
+      files: c.files.slice().sort((a, b) => (b.seconds || 0) - (a.seconds || 0)).slice(0, 3000)
+        .map((f) => ({ path: f.path, seconds: f.seconds || 0, status: f.status || 'none' })),
       demo: { ...demo, check: demoCheck },
       repo: summarizeRepo(repo),
       problems: { changes: shipProblems(d, 'changes'), reject: shipProblems(d, 'reject'), fraud: shipProblems(d, 'fraud') },
@@ -119,7 +154,7 @@ function summarizeRepo(r) {
   if (!r) return null;
   const { readme, ...rest } = r;
   const { analyzeReadme } = require('./rules');
-  return { ...rest, readmeStats: readme == null ? readme : analyzeReadme(readme), readmeExcerpt: readme ? readme.slice(0, 4000) : null };
+  return { ...rest, readmeStats: readme == null ? readme : analyzeReadme(readme), readmeExcerpt: readme ? readme.slice(0, 4000) : null, readme: readme ? readme.slice(0, 150000) : null };
 }
 
-module.exports = { Analyzer, buildCase, shipProblems, decisionSteps };
+module.exports = { Analyzer, buildCase, shipProblems, decisionSteps, withTimeout };

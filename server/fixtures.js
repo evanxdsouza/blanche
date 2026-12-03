@@ -40,7 +40,40 @@ const SHIPS = [
   { n: 11, title: 'Note Vault', user: 'emma', hours: 8.0, platforms: ['windows', 'linux'], demo: 'https://github.com/emma/note-vault/releases/tag/v1.0', code: 'https://github.com/emma/note-vault' },
   { n: 12, title: 'Data Explorer', user: 'noah', hours: 6.0, platforms: ['web'], demo: 'https://data-explorer.streamlit.app', code: 'https://github.com/noah/data-explorer' },
   { n: 13, title: 'Orbit Sim', user: 'ivy', hours: 14.0, platforms: ['web', 'windows'], demo: 'https://orbit-sim.vercel.app', code: 'https://github.com/ivy/orbit-sim' },
+  { n: 14, title: 'Pocket Planner', user: 'ana', hours: 7.0, platforms: ['web'], demo: 'https://pocket-planner.vercel.app', code: 'https://github.com/ana/pocket-planner' },
 ];
+
+const NOTES = {
+  demoNone: 'There\'s no demo link. Add a link where anyone can try the project: a hosted website, a GitHub release with a build (.exe, .AppImage, .dmg, ...), a package on PyPI/npm/crates.io, or a store page.',
+  readmeImages: 'The README has no screenshots or photos. Add at least one image showing the project in action.',
+};
+const requestNote = (title, lines) => `Hey! Thanks for shipping "${title}". Before it can be approved, a few things need fixing:\n\n${lines.map((l) => `- ${l}`).join('\n')}\n\nOnce that's done, ship it again and it'll go back in the queue.`;
+
+// Ship 14 is a resubmission Blanche asked changes on (both fixed now). Ship 6 got its request from
+// Terra's own page: its README still has no screenshot, the other line needs a look.
+const PREVIOUS = {
+  14: { at: ago(50), note: requestNote('Pocket Planner', [NOTES.demoNone, NOTES.readmeImages]) },
+  6: { at: ago(70), note: requestNote('Habit Hero', [NOTES.readmeImages, 'Please explain how the streak counter works in the README.']) },
+};
+const SEED_ROUNDS = {
+  [uuid(114)]: [{ sid: uuid(914), at: PREVIOUS[14].at, reviewer: 'demo-reviewer', note: PREVIOUS[14].note, findings: [
+    { id: 'demo-none', title: 'No demo link', note: NOTES.demoNone },
+    { id: 'readme-no-images', title: 'No screenshots in the README', note: NOTES.readmeImages },
+  ] }],
+};
+
+const filesFor = (s) => {
+  const t = s.hours * H;
+  const list = [
+    { path: 'src/main.js', seconds: Math.round(t * 0.35), status: 'head' },
+    { path: 'src/ui/view.js', seconds: Math.round(t * 0.25), status: 'head' },
+    { path: 'src/ui/styles.css', seconds: Math.round(t * 0.1), status: 'head' },
+    { path: 'README.md', seconds: Math.round(t * 0.05), status: 'head' },
+  ];
+  if (s.n === 13) list.push({ path: 'scratch/old-physics.js', seconds: Math.round(t * 0.25), status: 'history' });
+  else list.push({ path: 'src/lib/utils.js', seconds: Math.round(t * 0.25), status: 'head' });
+  return list;
+};
 
 const REPOS = {
   'maya/pixel-garden': { readme: goodReadme('Pixel Garden') },
@@ -55,6 +88,7 @@ const REPOS = {
   'liam/synth-pad': { readme: goodReadme('Synth Pad'), codeBytes: 1800 },
   'emma/note-vault': { readme: goodReadme('Note Vault'), releases: [{ tag: 'v1.0', assets: [] }] },
   'noah/data-explorer': { readme: goodReadme('Data Explorer') },
+  'ana/pocket-planner': { readme: goodReadme('Pocket Planner') },
   'ivy/orbit-sim': { readme: goodReadme('Orbit Sim'), releases: [{ tag: 'v1.2', assets: ['orbit-sim-setup.exe', 'orbit-sim.AppImage'] }] },
 };
 
@@ -72,14 +106,15 @@ function detail(s) {
     shipment: {
       id, projectId: uuid(100 + s.n), title: s.title, weekNumber: 3, platforms: s.platforms, stage: 'review',
       notes: 'Shipped it! Let me know what you think.', aiDeclaration: s.n === 13 ? 'Used Copilot for autocomplete' : '',
-      submittedAt: ago(20 + s.n), evidenceVersion: 1, changesRounds: s.n === 6 ? 1 : 0, fraudPending: true,
+      submittedAt: ago(20 + s.n), evidenceVersion: 1, changesRounds: PREVIOUS[s.n] ? 1 : 0, fraudPending: true,
       hackatimeSeconds: s.hours * H,
     },
     project: {
       title: s.title, description: s.n === 5 ? '' : `${s.title}: a project I built this week.`, codeUrl: s.code, demoUrl: s.demo,
       screenshotUrl: s.n === 8 ? '' : `https://cdn.example/shots/${s.n}.png`, isUpdate: false, hackatimeProjects: [s.title.toLowerCase()],
     },
-    maker: { username: s.user, displayName: s.user, githubLogin: s.user, createdAt: ago(800), pastShips: [] },
+    maker: { username: s.user, displayName: s.user, githubLogin: s.user, createdAt: ago(800),
+      pastShips: s.n === 14 ? [{ title: 'Pocket Planner', weekNumber: 2, status: 'changes', overrideSeconds: null }, { title: 'Dice Roller', weekNumber: 1, status: 'approved', overrideSeconds: 3 * H }] : [] },
     viewer: { canReview: true, isOwner: false, isAdmin: false, videoOptional: false },
     claims: { review: null },
     evidence: {
@@ -87,13 +122,16 @@ function detail(s) {
       data: {
         time: { creditedSeconds: s.hours * H, totalSeconds: s.hours * H, aiSeconds: s.n === 13 ? s.hours * H * 0.2 : 0 },
         commits: s.n === 2 ? commits(1, 0) : s.n === 9 ? commits(6, 0.5) : commits(8 + s.n, 60),
-        files: [{ path: 'src/main.js', seconds: s.hours * H, status: 'head' }],
+        files: filesFor(s),
         sessions: [{ start: ago(30), end: ago(28), seconds: 2 * H }],
         unifiedUrlMatches: extra.unified || [],
       },
     },
-    devlogs: [{ id: uuid(500 + s.n), title: 'Day 1', body: 'Got the basics working.', creditedSeconds: s.hours * H, createdAt: ago(40) }],
-    decisions: [],
+    devlogs: [
+      { id: uuid(500 + s.n), title: 'Day 1', body: 'Got the basics working.', creditedSeconds: Math.round(s.hours * H * 0.6), createdAt: ago(90) },
+      { id: uuid(600 + s.n), title: 'Polish', body: 'Fixed bugs and cleaned up the layout.', creditedSeconds: Math.round(s.hours * H * 0.4), createdAt: ago(40) },
+    ],
+    decisions: PREVIOUS[s.n] ? [{ decision: 'changes', reviewer: { username: 'demo-reviewer' }, createdAt: PREVIOUS[s.n].at, noteToMaker: PREVIOUS[s.n].note }] : [],
     votes: { averageStars: 5.1, round: 1, suggestedMultiplier: 1.1, list: [] },
     flags: extra.flags || [],
     fraudSuggestion: null,
@@ -141,4 +179,4 @@ async function fakeCheckDemo(url) {
   return DEMOS[url] || DEMOS[url + '/'] || { status: 200, ms: 180, broken: false, confident: false, gated: false, finalUrl: url };
 }
 
-module.exports = { FakeTerra, fakeGitHub, fakeCheckDemo, SHIPS, uuid };
+module.exports = { FakeTerra, fakeGitHub, fakeCheckDemo, SHIPS, uuid, SEED_ROUNDS };

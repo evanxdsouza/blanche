@@ -19,6 +19,7 @@ const BUCKETS = [
   ['reject', 'Reject'],
   ['fraud', 'Fraud'],
   ['clean', 'Looks clean'],
+  ['resub', 'Resubmitted'],
   ['unscanned', 'Unscanned'],
   ['all', 'All'],
 ];
@@ -155,7 +156,10 @@ $('#queue').addEventListener('change', () => { state.analyses.clear(); loadQueue
 
 function summary(item) {
   const a = state.analyses.get(item.id);
-  if (a) return { verdict: a.verdict, easy: a.easy, top: a.top };
+  if (a) {
+    const r = a.resubmission;
+    return { verdict: a.verdict, easy: a.easy, top: a.top, resub: r ? { fixed: r.fixed, total: r.total, allFixed: r.allFixed } : null };
+  }
   return item.analysis;
 }
 
@@ -165,6 +169,7 @@ function inBucket(item, bucket) {
   if (bucket === 'unscanned') return !s;
   if (!s) return false;
   if (bucket === 'easy') return s.easy;
+  if (bucket === 'resub') return !!s.resub;
   return s.verdict === bucket;
 }
 
@@ -200,7 +205,9 @@ function render() {
       onkeydown: (e) => { if (e.key === 'Enter') select(i.id); },
     },
     el('span', { class: 't' }, i.title || '(untitled)'),
-    el('span', { class: 'v' }, s ? [s.easy ? el('span', { class: 'tag easy' }, 'easy') : null, ' ', el('span', { class: `tag ${s.verdict}` }, VERDICT_LABEL[s.verdict])] : el('span', { class: 'tag none' }, '—')),
+    el('span', { class: 'v' }, s ? [
+      s.resub && s.resub.total ? el('span', { class: `tag ${s.resub.allFixed ? 'clean' : 'warn'}`, title: 'Requested fixes done since the last changes request' }, `fixed ${s.resub.fixed}/${s.resub.total}`) : null, ' ',
+      s.easy ? el('span', { class: 'tag easy' }, 'easy') : null, ' ', el('span', { class: `tag ${s.verdict}` }, VERDICT_LABEL[s.verdict])] : el('span', { class: 'tag none' }, '—')),
     el('span', { class: 'm' }, `${i.username} · ${hours(i.seconds)}${(i.platforms || []).length ? ` · ${i.platforms.join(', ')}` : ''}${claimed}${s && s.top ? ` · ${s.top}` : ''}`));
   }));
 }
@@ -289,11 +296,16 @@ function renderDetail() {
     L.verlock ? ext(L.verlock, 'Open in Verlock', 'verlock') : null,
     el('button', { onclick: () => rescan(a.sid) }, 'Rescan'));
 
+  const toggles = tab !== 'fraud';
   const findings = el('div', { class: 'card' }, el('h3', {}, `Findings (${a.findings.length})`),
     a.findings.length ? el('ul', { class: 'findings' }, a.findings.map((f) => el('li', { class: f.verdict },
-      el('div', { class: 'ft' }, el('span', { class: `tag ${f.verdict}` }, VERDICT_LABEL[f.verdict]), f.title, el('span', { class: 'conf' }, f.confidence)),
+      el('div', { class: 'ft' }, el('span', { class: `tag ${f.verdict}` }, VERDICT_LABEL[f.verdict]), f.title, el('span', { class: 'conf' }, f.confidence),
+        f.repeat ? el('span', { class: 'tag changes', title: 'This was in the last changes request too' }, 'asked before') : null),
       f.detail ? el('div', { class: 'fd' }, f.detail) : null,
-      f.guideline ? el('div', { class: 'fg' }, ext(f.guideline.url, f.guideline.title)) : null)))
+      f.guideline ? el('div', { class: 'fg' }, ext(f.guideline.url, f.guideline.title)) : null,
+      toggles && f.note ? el('label', { class: 'innote' },
+        el('input', { type: 'checkbox', 'data-line': BlancheLib.bullet(f.note), 'data-id': f.id, onchange: (e) => toggleLine(e.target) }),
+        'In the note') : null)))
       : el('p', {}, 'Nothing caught. This one needs a real review: open it in Verlock or test the demo.'));
 
   const r = a.repo || {};
@@ -309,28 +321,68 @@ function renderDetail() {
       el('dt', {}, 'Description'), el('dd', {}, s.description || '—'),
       el('dt', {}, 'Ship notes'), el('dd', {}, s.shipNotes || '—')),
     s.screenshotUrl ? el('img', { class: 'shot', src: s.screenshotUrl, alt: 'Ship screenshot', loading: 'lazy', referrerpolicy: 'no-referrer', onerror: (e) => e.target.remove() }) : null,
-    r.readmeExcerpt ? el('details', { class: 'readme' }, el('summary', {}, 'README'), el('pre', {}, r.readmeExcerpt)) : null);
+    readmeView(r));
 
-  $('#detail').replaceChildren(head, links, el('div', { class: 'grid' }, el('div', {}, findings, facts), decideCard(a, tab)));
+  const keepScroll = $('#detail').scrollTop;
+  $('#detail').replaceChildren(head, links, el('div', { class: 'grid' },
+    el('div', {}, resubmissionCard(a), findings, facts, timelineCard(a), filesCard(a)),
+    el('div', { class: 'side-col' }, decideCard(a, tab), checklistCard(a))));
+  $('#detail').scrollTop = keepScroll;
+  syncToggles();
+}
+
+// ---------- note lines and drafts ----------
+function syncToggles() {
+  const note = document.getElementById('note');
+  document.querySelectorAll('input[data-line]').forEach((box) => { box.checked = !!note && BlancheLib.hasLine(note.value, box.dataset.line); });
+}
+function toggleLine(box) {
+  const note = document.getElementById('note');
+  if (!note) return;
+  note.value = box.checked ? BlancheLib.addLine(note.value, box.dataset.line) : BlancheLib.dropLine(note.value, box.dataset.line);
+  note.dispatchEvent(new Event('input'));
+}
+// finding ids whose line is in the note: saved with a changes request to check the next ship against
+function findingIdsIn(a, text) {
+  return a.findings.filter((f) => f.note && BlancheLib.hasLine(text, BlancheLib.bullet(f.note))).map((f) => f.id);
 }
 
 function decideCard(a, tab) {
   const dry = state.status.dryRun;
   const tabs = el('div', { class: 'tabs', role: 'group', 'aria-label': 'Decision' }, [['changes', 'Request changes'], ['reject', 'Reject'], ['fraud', 'Move to fraud']].map(([k, label]) =>
     el('button', { class: k, 'aria-pressed': String(tab === k), onclick: () => { state.verdictTab = k; renderDetail(); } }, label)));
+  const drafted = a.notes[tab] || '';
+  const key = BlancheLib.draftKey(a.sid, tab);
+  const saved = stored(key);
   const note = el('textarea', { id: 'note', 'aria-label': tab === 'fraud' ? 'Move note' : 'Note to the player' });
-  note.value = a.notes[tab] || '';
+  note.value = saved ? saved.note : drafted;
   const internal = tab === 'fraud' ? null : el('textarea', { id: 'internal', class: 'small', 'aria-label': 'Internal note' });
+  if (internal) internal.value = saved ? saved.internal || '' : '';
+  const restored = el('div', { class: 'restored', hidden: !saved || saved.note === drafted || null },
+    'Your edited draft from before. ',
+    el('button', { class: 'link', onclick: () => {
+      note.value = drafted; if (internal) internal.value = '';
+      saveDraft(); syncToggles(); restored.hidden = true;
+    } }, 'Use Blanche\'s draft'));
+  const saveDraft = () => {
+    const iv = internal ? internal.value : '';
+    store(key, note.value === drafted && !iv ? null : { note: note.value, internal: iv, at: Date.now() });
+  };
+  note.addEventListener('input', () => { saveDraft(); syncToggles(); });
+  if (internal) internal.addEventListener('input', saveDraft);
   const problems = a.problems[tab] || [];
   const out = el('div');
-  const btn = el('button', { class: 'primary', onclick: () => decide(a, tab, note.value, internal && internal.value, btn, out) },
+  const btn = el('button', { class: 'primary', id: 'decide-btn', onclick: () => decide(a, tab, note.value, internal && internal.value, btn, out) },
     `${dry ? 'Preview' : 'Send'} ${tab === 'changes' ? 'changes' : tab === 'reject' ? 'rejection' : 'to fraud'}`);
+  const unchecked = uncheckedCount(a);
   return el('div', { class: 'card decide' }, el('h3', {}, 'Decide'), tabs,
     problems.length ? el('div', { class: 'problems' }, `Terra won't take this right now: ${problems.join('; ')}.`) : null,
     tab === 'reject' ? el('div', { class: 'problems' }, 'A rejection is final: the player can\'t reship this project.') : null,
-    el('label', { for: 'note' }, tab === 'fraud' ? 'Move note (for the fraud team)' : 'Note to the player'), note,
-    internal ? [el('label', { for: 'internal' }, 'Internal note (staff only, optional)'), internal] : null,
-    el('div', { class: 'act' }, btn, el('span', { class: 'hint' }, dry ? 'Dry run: shows the requests without sending them.' : 'Live: claims the ship and sends the decision to Terra.')),
+    el('label', { for: 'note' }, tab === 'fraud' ? 'Move note (for the fraud team)' : 'Note to the player',
+      el('span', { class: 'opt' }, ' · type / for a snippet')), attachSnippets(note, () => { saveDraft(); syncToggles(); }), restored,
+    internal ? [el('label', { for: 'internal' }, 'Internal note (staff only, optional)'), attachSnippets(internal, saveDraft)] : null,
+    el('div', { class: 'act' }, btn, el('span', { class: 'hint' }, dry ? 'Dry run: shows the requests without sending them.' : 'Live: claims the ship and sends the decision to Terra.',
+      unchecked ? ` ${unchecked} checklist item${unchecked === 1 ? '' : 's'} not ticked.` : '')),
     out);
 }
 
@@ -339,12 +391,13 @@ async function decide(a, verdict, note, internalNote, btn, out) {
   if (!dry && verdict === 'reject' && !confirm(`Reject "${a.ship.title}" for good?`)) return;
   btn.disabled = true;
   try {
-    const r = await api(`/api/decide/${a.sid}`, { method: 'POST', body: { verdict, note, internalNote, dryRun: dry, evidenceVersion: a.evidenceVersion } });
+    const r = await api(`/api/decide/${a.sid}`, { method: 'POST', body: { verdict, note, internalNote, dryRun: dry, evidenceVersion: a.evidenceVersion, findingIds: findingIdsIn(a, note) } });
     if (r.dryRun) {
       out.replaceChildren(el('p', { class: 'hint' }, 'Dry run. These requests would be sent, in order:'),
         el('pre', { class: 'steps' }, r.steps.map((s) => `${s.method} ${s.path}\n${JSON.stringify(s.body, null, 2)}`).join('\n\n')));
     } else {
       toast(`${verdict === 'fraud' ? 'Moved to fraud' : verdict === 'reject' ? 'Rejected' : 'Changes requested'}: ${a.ship.title}`);
+      forgetShip(a.sid);
       state.items = state.items.filter((i) => i.id !== a.sid);
       state.analyses.delete(a.sid);
       const next = visible()[0];
@@ -360,22 +413,36 @@ async function rescan(sid) {
 }
 
 // ---------- keyboard ----------
+function openLink(which) {
+  const l = state.analyses.get(state.selected)?.links?.[which];
+  if (l) window.open(l, '_blank', 'noopener');
+}
 document.addEventListener('keydown', (e) => {
-  if (e.target.closest('input, textarea, select, dialog') || e.metaKey || e.ctrlKey || e.altKey) return;
+  const action = BlancheLib.actionFor(e, keyOverrides());
+  if (!action) return;
+  const typing = e.target.closest('input, textarea, select');
+  if (e.target.closest('dialog')) return;
+  if (typing && !BlancheLib.worksWhileTyping(BlancheLib.bindings(keyOverrides())[action])) return;
   const rows = visible();
   const idx = rows.findIndex((i) => i.id === state.selected);
-  if (e.key === 'j' && rows.length) select(rows[Math.min(rows.length - 1, idx + 1)].id);
-  else if (e.key === 'k' && rows.length) select(rows[Math.max(0, idx - 1)].id);
-  else if (e.key === 's') scan();
-  else if (e.key === 'r' && state.selected) rescan(state.selected);
-  else if (e.key === 'v' && state.selected) {
-    const l = state.analyses.get(state.selected)?.links?.verlock;
-    if (l) window.open(l, '_blank', 'noopener');
-  } else return;
+  const tabs = { tabChanges: 'changes', tabReject: 'reject', tabFraud: 'fraud' };
+  if (action === 'next' && rows.length) select(rows[Math.min(rows.length - 1, idx + 1)].id);
+  else if (action === 'prev' && rows.length) select(rows[Math.max(0, idx - 1)].id);
+  else if (action === 'scan') scan();
+  else if (action === 'rescan' && state.selected) rescan(state.selected);
+  else if (action === 'verlock' && state.selected) openLink('verlock');
+  else if (action === 'terra' && state.selected) openLink('terra');
+  else if (tabs[action] && state.selected) { state.verdictTab = tabs[action]; renderDetail(); }
+  else if (action === 'focusNote' && document.getElementById('note')) document.getElementById('note').focus();
+  else if (action === 'send' && document.getElementById('decide-btn')) document.getElementById('decide-btn').click();
+  else if (action === 'help') openKeys();
+  else return;
   e.preventDefault();
-  document.querySelector(`#list li[data-id="${state.selected}"]`)?.scrollIntoView({ block: 'nearest' });
+  if (action === 'next' || action === 'prev') document.querySelector(`#list li[data-id="${state.selected}"]`)?.scrollIntoView({ block: 'nearest' });
 });
 
-(async () => {
+// panels.js loads after this file, so start once every script has run
+document.addEventListener('DOMContentLoaded', async () => {
+  renderKeyHints();
   try { await loadStatus(); await loadQueue(); } catch (e) { toast(e.message, true); }
-})();
+});

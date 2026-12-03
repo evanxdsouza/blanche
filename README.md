@@ -61,6 +61,34 @@ slow hosts and video demos for software.
 
 ![Fraud bucket in dark mode: danger flag and a burst of commits, with the move note filled in](docs/screenshots/fraud-dark.png)
 
+## Reviewing a ship
+
+Several of these come from [ari](https://github.com/hackclub/ari), Hack Club's review platform.
+
+- **Resubmissions.** When Blanche sends a changes request, it saves which findings were in the note
+  (`.blanche/rounds.json`). When the project ships again, the **Since the last changes request** card
+  marks each one as *Fixed* (gone now), *Still there*, or *Check it* (the repo or demo couldn't be read
+  this time). If the request was sent from Terra's own page, each bullet is matched against the notes
+  Blanche would write now. A bullet that still matches is *Still there*. Every other bullet is *Check it*,
+  because Blanche can't tell whether it was fixed. These ships get a **Resubmitted** bucket and a
+  `fixed 2/2` tag in the list, and findings that were asked for before are marked *asked before*.
+- **Editing the note.** Each finding has an *In the note* checkbox that adds or removes its line without
+  touching the rest of what you wrote. Drafts are kept in the browser per ship and decision for 14 days,
+  so a rescan or reload doesn't lose them. *Use Blanche's draft* brings the generated note back.
+- **Snippets.** Type `/` in a note to insert a saved reply (`/reship`, `/readme`...). Edit them under
+  **Snippets** in the header.
+- **Checklist.** A per-ship checklist for what the rules can't check, with separate items for software
+  and hardware ships (hardware means the `other` platform). It's a reminder and doesn't block sending.
+  Edit it under **Snippets** in the header.
+- **README** is shown rendered, with relative images loaded from the repo. It's built as DOM text, so
+  nothing in a README can run. **Show source** shows the raw Markdown.
+- **History** lists the submission, earlier decisions with their notes, devlogs, earlier versions of
+  an update, and the player's other ships.
+- **Time by file** shows Terra's hours per file as a folder tree. Files that were deleted or never
+  reached the repo are highlighted.
+- A GitHub read or demo check that takes over 45 seconds counts as failed, so one slow host can't hold
+  up a scan.
+
 ## Verlock
 
 Every ship has an **Open in Verlock** button (or press `v`). It opens
@@ -109,12 +137,14 @@ environment variables instead.
 
 ## Keyboard
 
-`j` / `k` next and previous ship · `s` scan · `r` rescan the open ship · `v` open in Verlock
+`j` / `k` next and previous ship · `s` scan · `r` rescan the open ship · `v` open in Verlock · `o` open in
+Terra · `c` / `x` / `f` changes, reject, fraud · `n` write in the note · `Ctrl/⌘ + Enter` preview or send ·
+`?` all shortcuts. Press `?` to change any of them; your keys are saved in the browser.
 
 ## Development
 
 ```sh
-npm test         # rule tests + end-to-end against the demo server
+npm test         # rule and helper tests + end-to-end against the demo server
 ```
 
 [`docs/terra-admin-api.md`](docs/terra-admin-api.md) documents the Terra reviewer and admin API Blanche uses.
