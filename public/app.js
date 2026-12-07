@@ -10,6 +10,7 @@ const state = {
   selected: null,
   search: '',
   dates: savedDates(), // submission date filter: { preset, from, to }
+  platforms: savedPlatforms(), // platform keys picked; empty = any platform
   scanning: false,
   verdictTab: null,
 };
@@ -243,9 +244,24 @@ $('#date-preset').addEventListener('change', (e) => setDates({ preset: e.target.
 $('#date-from').addEventListener('change', (e) => setDates({ from: e.target.value }));
 $('#date-to').addEventListener('change', (e) => setDates({ to: e.target.value }));
 
+// ---------- platform filter ----------
+function savedPlatforms() {
+  try {
+    const v = JSON.parse(localStorage.getItem('blanche:platforms'));
+    return Array.isArray(v) ? v.filter((k) => typeof k === 'string') : [];
+  } catch { return []; }
+}
+const onPlatform = (i) => BlancheLib.onPlatform(i.platforms, state.platforms);
+function setPlatforms(next) {
+  state.platforms = next;
+  try { localStorage.setItem('blanche:platforms', JSON.stringify(next)); } catch {}
+  render();
+}
+const togglePlatform = (k) => setPlatforms(state.platforms.includes(k) ? state.platforms.filter((x) => x !== k) : [...state.platforms, k]);
+
 function visible() {
   const q = state.search.toLowerCase();
-  return state.items.filter((i) => inBucket(i, state.bucket) && inDates(i) &&
+  return state.items.filter((i) => inBucket(i, state.bucket) && inDates(i) && onPlatform(i) &&
     (!q || `${i.title} ${i.username}`.toLowerCase().includes(q)));
 }
 
@@ -254,7 +270,15 @@ function render() {
   nav.replaceChildren(...BUCKETS.map(([k, label]) => el('button', {
     'aria-pressed': String(state.bucket === k),
     onclick: () => { state.bucket = k; render(); },
-  }, label, el('span', { class: 'n' }, state.items.filter((i) => inDates(i) && inBucket(i, k)).length))));
+  }, label, el('span', { class: 'n' }, state.items.filter((i) => inDates(i) && onPlatform(i) && inBucket(i, k)).length))));
+
+  const inThisBucket = state.items.filter((i) => inDates(i) && inBucket(i, state.bucket));
+  $('#platforms').replaceChildren(
+    el('button', { 'aria-pressed': String(!state.platforms.length), onclick: () => setPlatforms([]) }, 'Any platform'),
+    ...BlancheLib.PLATFORMS.map(([k, label]) => el('button', {
+      'aria-pressed': String(state.platforms.includes(k)),
+      onclick: () => togglePlatform(k),
+    }, label, el('span', { class: 'n' }, inThisBucket.filter((i) => BlancheLib.platformKeys(i.platforms).has(k)).length))));
 
   const list = $('#list');
   const rows = visible();
@@ -263,6 +287,7 @@ function render() {
       : state.bucket === 'unscanned' ? 'Everything is scanned.'
       : datesActive() && !state.items.some(inDates) ? 'No ships were submitted in that time.'
       : state.items.every((i) => !summary(i)) ? 'Press "Scan queue" to sort ships into buckets.'
+      : state.platforms.length && state.items.some((i) => inDates(i) && inBucket(i, state.bucket)) ? 'Nothing on these platforms in this bucket.'
       : 'Nothing in this bucket.';
     list.replaceChildren(el('li', { class: 'empty-row' }, msg));
     return;

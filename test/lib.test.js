@@ -210,3 +210,17 @@ test('submission date filter: presets, custom range, and unknown dates', () => {
   assert.equal(L.inDateRange(null, { preset: '24h' }, now), false);
   assert.equal(L.inDateRange(null, { preset: 'any' }, now), true);
 });
+
+test('platform filter: any picked platform matches, unknown and missing count as other', () => {
+  assert.deepEqual([...L.platformKeys(['Windows', 'linux'])], ['windows', 'linux']);
+  assert.deepEqual([...L.platformKeys(['android'])], ['other']);
+  assert.deepEqual([...L.platformKeys([])], ['other']);
+  assert.deepEqual([...L.platformKeys(undefined)], ['other']);
+  assert.equal(L.onPlatform(['web'], []), true);
+  assert.equal(L.onPlatform(['web'], undefined), true);
+  assert.equal(L.onPlatform(['web', 'windows'], ['windows']), true);
+  assert.equal(L.onPlatform(['linux'], ['windows', 'macos']), false);
+  assert.equal(L.onPlatform(['macos'], ['windows', 'macos']), true);
+  assert.equal(L.onPlatform([], ['other']), true);
+  assert.equal(L.onPlatform(['other'], ['web']), false);
+});

@@ -218,6 +218,28 @@
     return (r.from == null || t >= r.from) && (r.to == null || t <= r.to);
   }
 
+  // ---------- platform filter ----------
+  const PLATFORMS = [['web', 'Web'], ['windows', 'Windows'], ['macos', 'macOS'], ['linux', 'Linux'], ['other', 'Other']];
+  const KNOWN_PLATFORMS = new Set(['web', 'windows', 'macos', 'linux']);
+
+  // A ship's platforms as filter keys. Anything Terra sends that isn't web/windows/macos/linux,
+  // or no platform at all, counts as "other".
+  function platformKeys(platforms) {
+    const keys = new Set((platforms || []).map((p) => {
+      const k = String(p).toLowerCase();
+      return KNOWN_PLATFORMS.has(k) ? k : 'other';
+    }));
+    if (!keys.size) keys.add('other');
+    return keys;
+  }
+
+  // Matches when the ship runs on any of the picked platforms. Nothing picked matches everything.
+  function onPlatform(platforms, picked) {
+    if (!picked || !picked.length) return true;
+    const keys = platformKeys(platforms);
+    return picked.some((k) => keys.has(k));
+  }
+
   // ---------- local drafts (from ari's draftAutosave) ----------
   const DRAFT_PREFIX = 'blanche:draft:';
   const draftKey = (sid, tab) => `${DRAFT_PREFIX}${sid}:${tab}`;
@@ -240,6 +262,7 @@
     snippetQuery, matchSnippets, expandSnippet, SNIPPET_NAME,
     buildFileTree, trackOf, checklistFor,
     DATE_PRESETS, dateRange, inDateRange,
+    PLATFORMS, platformKeys, onPlatform,
     SHORTCUTS, bindingOf, bindings, actionFor, worksWhileTyping, prettyKey,
     draftKey, pruneDrafts,
   };
