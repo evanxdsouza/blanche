@@ -309,11 +309,19 @@ async function api(req, res, url) {
 
   // Everything this reviewer decided (Terra's decided lists + what Blanche sent). Cached for a minute:
   // it reads three full lists from Terra.
+  // Reading Terra's decided lists can take over a minute on a small container (the approved list is
+  // ~2 MB), longer than a browser or proxy keeps a request open. So this never waits for Terra: it
+  // answers with the last result (kept on disk) and refreshes in the background, one load at a time.
   if (p === '/api/my-reviews' && req.method === 'GET') {
-    if (!reviewsCache || url.searchParams.get('fresh') === '1' || Date.now() - reviewsCache.at > 60e3) {
-      reviewsCache = { at: Date.now(), data: await myReviews({ terra, reviewsFile: REVIEWS, logFile: LOG }) };
+    const fresh = url.searchParams.get('fresh') === '1';
+    if (!reviewsCache) reviewsCache = loadReviewsCache();
+    const stale = !reviewsCache || Date.now() - reviewsCache.at > REVIEWS_TTL;
+    if ((fresh || stale) && !reviewsLoading) refreshReviews();
+    if (!reviewsCache) {
+      return send(res, 202, { loading: true, error: reviewsError, startedAt: reviewsLoading && reviewsLoading.startedAt });
     }
-    return send(res, 200, { ...reviewsCache.data, fetchedAt: new Date(reviewsCache.at).toISOString() });
+    return send(res, 200, { ...reviewsCache.data, fetchedAt: new Date(reviewsCache.at).toISOString(),
+      refreshing: !!reviewsLoading, refreshError: reviewsError });
   }
 
   if (p === '/api/log' && req.method === 'GET') {
@@ -375,9 +383,28 @@ function noteReview(d, verdict, extra = {}) {
     seconds: s.hackatimeSeconds || 0, weekNumber: s.weekNumber ?? null, platforms: s.platforms || [],
     decision: verdict, decidedAt: new Date().toISOString(), ...extra,
   });
-  reviewsCache = null;
+  if (reviewsCache) reviewsCache.at = 0; // refresh on the next look, keep showing the old list meanwhile
 }
-let reviewsCache = null; // { at, data }
+let reviewsCache = null; // { at, data }, also saved to REVIEWS_CACHE so a restart doesn't start from nothing
+let reviewsLoading = null; // the one load in flight: Promise with .startedAt
+let reviewsError = null; // why the last load failed, if it did
+const REVIEWS_TTL = 5 * 60e3;
+const REVIEWS_CACHE = path.join(DATA, 'my-reviews-cache.json');
+function loadReviewsCache() {
+  try { return JSON.parse(fs.readFileSync(REVIEWS_CACHE, 'utf8')); } catch { return null; }
+}
+function refreshReviews() {
+  reviewsLoading = myReviews({ terra, reviewsFile: REVIEWS, logFile: LOG })
+    .then((data) => {
+      reviewsCache = { at: Date.now(), data };
+      reviewsError = null;
+      try { fs.mkdirSync(DATA, { recursive: true }); fs.writeFileSync(REVIEWS_CACHE, JSON.stringify(reviewsCache), { mode: 0o600 }); } catch {}
+    })
+    .catch((e) => { reviewsError = e.message || 'failed'; })
+    .finally(() => { reviewsLoading = null; });
+  reviewsLoading.startedAt = new Date().toISOString();
+  return reviewsLoading;
+}
 
 function summaryOf(a) {
   const r = a.resubmission;

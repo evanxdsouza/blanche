@@ -282,13 +282,43 @@ test('snippets and checklist save, refuse bad input, and reset', async () => {
   assert.deepEqual((await get('/api/status')).snippets, before.snippets);
 });
 
+// The page polls: the server answers at once and loads from Terra in the background.
+async function reviewsWhenReady(fresh) {
+  let r = await get(`/api/my-reviews${fresh ? '?fresh=1' : ''}`);
+  for (let i = 0; i < 50 && (r.loading || r.refreshing); i++) {
+    await new Promise((ok) => setTimeout(ok, 50));
+    r = await get('/api/my-reviews');
+  }
+  return r;
+}
+
+test('my reviews: answers at once and runs one shared load in the background', async () => {
+  const terraQueue = require('../server/fixtures').FakeTerra.prototype.queue;
+  let calls = 0;
+  require('../server/fixtures').FakeTerra.prototype.queue = async function (q, f) {
+    if (f !== 'waiting') { calls++; await new Promise((ok) => setTimeout(ok, 150)); }
+    return terraQueue.call(this, q, f);
+  };
+  try {
+    const t = Date.now();
+    const [a, b, c] = await Promise.all(['?fresh=1', '', ''].map((q) => fetch(`${base}/api/my-reviews${q}`)));
+    assert.ok(Date.now() - t < 140, 'the request waited for Terra');
+    assert.ok([a, b, c].every((x) => x.status === 202 || x.status === 200));
+    const r = await reviewsWhenReady(false);
+    assert.ok(r.items.length >= 5);
+    assert.equal(calls, 3, 'one load (three lists), not one per request');
+  } finally {
+    require('../server/fixtures').FakeTerra.prototype.queue = terraQueue;
+  }
+});
+
 test('my reviews: only this reviewer\'s decisions, plus what Blanche sent (fraud moves too)', async () => {
   // a live move to fraud through Blanche: not in Terra's decided lists, so it comes from Blanche's record
   const sid = uuid(10);
   const sent = await post(`/api/decide/${sid}`, { verdict: 'fraud', note: 'Same repo was shipped to Summer of Making.', dryRun: false });
   assert.equal(sent.status, 200);
 
-  const r = await get('/api/my-reviews?fresh=1');
+  const r = await reviewsWhenReady(true);
   assert.equal(r.me.username, 'demo-reviewer');
   assert.ok(!r.items.some((x) => x.title === 'Cloud Notes' || x.title === 'Bug Hunt'), 'another reviewer\'s decisions leaked in');
   for (const t of ['Rocket Garden', 'Tide Clock', 'Pong 3D', 'Homework Helper', 'Lofi Radio']) assert.ok(r.items.some((x) => x.title === t), t);

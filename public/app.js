@@ -502,10 +502,28 @@ async function openMyReviews(fresh) {
   showShip();
   const box = $('#detail');
   if (!state.myReviews || fresh) {
-    box.replaceChildren(backBar(), el('p', { class: 'empty' }, 'Loading your reviews from Terra…'));
-    try { state.myReviews = await api(`/api/my-reviews${fresh ? '?fresh=1' : ''}`); } catch (e) {
-      box.replaceChildren(backBar(), el('p', { class: 'empty' }, `Couldn't load your reviews: ${e.message}`));
-      return;
+    if (!state.myReviews) box.replaceChildren(backBar(), el('p', { class: 'empty' }, 'Loading your reviews from Terra…'));
+    // The server answers right away and loads from Terra in the background (that can take a minute or
+    // more): keep asking every few seconds until it has a list, or a newer one after a refresh.
+    let first = true;
+    for (let tries = 0; tries < 80; tries++) {
+      if (state.view !== 'reviews') return; // the reviewer moved on
+      let r;
+      try { r = await api(`/api/my-reviews${first && fresh ? '?fresh=1' : ''}`); } catch (e) {
+        box.replaceChildren(backBar(), el('p', { class: 'empty' }, `Couldn't load your reviews: ${e.message}`));
+        return;
+      }
+      first = false;
+      if (r.loading) {
+        if (r.error) { box.replaceChildren(backBar(), el('p', { class: 'empty' }, `Couldn't load your reviews: ${r.error}`)); return; }
+        box.replaceChildren(backBar(), el('p', { class: 'empty' }, `Loading your reviews from Terra… (this can take a minute: Terra sends its whole approved list)`));
+        await new Promise((ok) => setTimeout(ok, 4000));
+        continue;
+      }
+      state.myReviews = r;
+      if (state.view === 'reviews') renderMyReviews();
+      if (!r.refreshing) break;
+      await new Promise((ok) => setTimeout(ok, 4000)); // showing the saved list; swap in the new one when it lands
     }
   }
   renderMyReviews();
@@ -557,7 +575,9 @@ function renderMyReviews() {
   $('#detail').replaceChildren(...[backBar(),
     el('div', { class: 'head' }, el('h1', {}, 'My reviews'),
       el('div', { class: 'meta' }, r.me.username ? el('span', {}, r.me.username) : null,
-        el('span', {}, `updated ${agoText(r.fetchedAt)}`), el('button', { class: 'link', onclick: () => openMyReviews(true) }, 'Refresh'))),
+        el('span', {}, `updated ${agoText(r.fetchedAt)}`),
+        r.refreshing ? el('span', { class: 'muted' }, 'refreshing…') : el('button', { class: 'link', onclick: () => openMyReviews(true) }, 'Refresh'))),
+    r.refreshError ? el('div', { class: 'problems' }, `The last refresh failed (${r.refreshError}), so this is the list from ${agoText(r.fetchedAt)}.`) : null,
     r.unmatched ? el('div', { class: 'problems' }, `Terra listed decisions, but none under your name (${r.me.username}). Its lists name reviewers like: ${r.unmatched.join(', ')}. Tell Blanche's maintainer if one of those is you.`) : null,
     r.errors && r.errors.length ? el('div', { class: 'problems' }, `Some of Terra didn't answer: ${r.errors.join('; ')}.`) : null,
     el('div', { class: 'card' }, tiles, chips, search, list),
