@@ -381,3 +381,21 @@ dialog h4 { margin: 16px 0 6px; }
 .date-custom { display: flex; gap: 6px; flex-wrap: wrap; }
 .date-custom label { display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); flex: 1 1 150px; }
 .date-custom input { flex: 1; min-width: 0; font-size: 12px; }
+
+/* my reviews */
+.rv-chips { padding: 12px 0 8px; border: 0; }
+.rv-search { width: 100%; margin: 0 0 10px; }
+.rv-list { list-style: none; margin: 0; padding: 0; }
+.rv-list li { display: grid; grid-template-columns: 92px 1fr auto; gap: 10px; align-items: center; padding: 9px 0; border-top: 1px solid var(--line); }
+.rv-list .tag { justify-self: start; }
+.rv-main { min-width: 0; }
+.rv-title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rv-meta { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rv-side { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; font-size: 12px; }
+.rv-when { color: var(--muted); white-space: nowrap; }
+.rv-links { display: flex; gap: 6px; align-items: center; }
+.rv-links a, .rv-links button.link { font-size: 12px; padding: 0; }
+@media (max-width: 760px) {
+  .rv-list li { grid-template-columns: 1fr auto; }
+  .rv-list .tag { grid-column: 1 / -1; }
+}

@@ -177,6 +177,14 @@ function detail(s) {
   };
 }
 
+// ships decided in the past, by the demo reviewer and by someone else (who must not show up in "My reviews")
+const PAST = [
+  ['Rocket Garden', 'mia', 8.2, 'approved', 'demo-reviewer', 5], ['Tide Clock', 'jon', 4.0, 'changes', 'demo-reviewer', 9],
+  ['Pong 3D', 'li', 11.5, 'approved', 'demo-reviewer', 26], ['Homework Helper', 'sam', 3.1, 'rejected', 'demo-reviewer', 50],
+  ['Lofi Radio', 'ana', 6.6, 'changes', 'demo-reviewer', 75], ['Cloud Notes', 'raj', 9.0, 'approved', 'ada_reviews', 7],
+  ['Bug Hunt', 'kim', 5.0, 'rejected', 'ada_reviews', 30],
+].map(([title, player, hours, decision, by, agoH], i) => ({ id: uuid(900 + i), title, player, hours, decision, by, ago: agoH }));
+
 class FakeTerra {
   constructor() {
     this.writes = [];
@@ -185,7 +193,20 @@ class FakeTerra {
   async me() { return { user: { username: 'demo-reviewer', displayName: 'Demo Reviewer', roles: ['reviewer'], isAdmin: false } }; }
   async counts() { return { review: SHIPS.length - this.done.size }; }
   async weeks() { return [{ number: 3, label: 'Week 1', startDate: ago(100), endDate: ago(-68), rentRequired: true }]; }
-  async queue() {
+  async stats() {
+    return { week: { key: '2026-W50' }, reviewers: [
+      { username: 'ada_reviews', total: 41, counts: { approved: 30, changes: 9, rejected: 2 } },
+      { username: 'demo-reviewer', total: PAST.filter((x) => x.by === 'demo-reviewer').length + this.done.size, counts: {} },
+    ] };
+  }
+  async queue(queue = 'review', filter = 'waiting') {
+    if (filter !== 'waiting') {
+      return PAST.filter((x) => x.decision === filter).map((x) => ({
+        id: x.id, title: x.title, username: x.player, weekNumber: 3, seconds: x.hours * H, platforms: ['web'],
+        danger: 0, warn: 0, queuedAt: ago(x.ago + 20), claimedBy: null, claimedByMe: false, hold: null,
+        decision: x.decision, decidedBy: x.by, decidedAt: ago(x.ago),
+      }));
+    }
     return SHIPS.filter((s) => !this.done.has(uuid(s.n))).map((s) => ({
       id: uuid(s.n), title: s.title, username: s.user, weekNumber: 3, seconds: s.hours * H, platforms: s.platforms,
       danger: s.n === 9 ? 1 : 0, warn: 0, queuedAt: ago(20 + s.n), claimedBy: null, claimedByMe: false, hold: null, decision: null,

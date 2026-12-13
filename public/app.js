@@ -371,6 +371,7 @@ window.addEventListener('popstate', () => {
 const backBar = () => el('div', { class: 'backbar' }, el('button', { class: 'back', onclick: showList }, '← Ships'));
 
 async function select(sid) {
+  state.view = null;
   state.selected = sid;
   state.verdictTab = null;
   render();
@@ -472,6 +473,87 @@ function reshipCard(a) {
       el('ul', {}, r.earlier.map((x) => el('li', {}, el('strong', {}, x.label), ` · ${when(x.at)}${x.reviewer ? ` · ${x.reviewer}` : ''}`,
         x.note ? el('p', { class: 'rnote' }, x.note) : null)))) : null);
 }
+
+// ---------- my reviews ----------
+const DECISION = {
+  approved: ['Approved', 'clean'], changes: ['Changes', 'changes'], rejected: ['Rejected', 'reject'],
+  fraud: ['To fraud', 'fraud'], admin: ['To admin', 'warn'],
+};
+const agoText = (x) => {
+  const ms = Date.now() - Date.parse(x);
+  if (!Number.isFinite(ms)) return '—';
+  const m = Math.round(ms / 60e3), h = Math.round(ms / 3600e3), d = Math.round(ms / 86400e3);
+  return m < 60 ? `${Math.max(1, m)}m ago` : h < 36 ? `${h}h ago` : d < 14 ? `${d}d ago` : new Date(x).toLocaleDateString([], { month: 'short', day: 'numeric' });
+};
+
+async function openMyReviews(fresh) {
+  state.view = 'reviews';
+  state.selected = null;
+  render();
+  showShip();
+  const box = $('#detail');
+  if (!state.myReviews || fresh) {
+    box.replaceChildren(backBar(), el('p', { class: 'empty' }, 'Loading your reviews from Terra…'));
+    try { state.myReviews = await api(`/api/my-reviews${fresh ? '?fresh=1' : ''}`); } catch (e) {
+      box.replaceChildren(backBar(), el('p', { class: 'empty' }, `Couldn't load your reviews: ${e.message}`));
+      return;
+    }
+  }
+  renderMyReviews();
+  box.scrollTop = 0;
+  if (phone()) window.scrollTo(0, 0);
+}
+
+function renderMyReviews() {
+  const r = state.myReviews;
+  const f = state.reviewsFilter || 'all';
+  const q = (state.reviewsSearch || '').toLowerCase();
+  const rows = r.items.filter((x) => (f === 'all' || x.decision === f) && (!q || `${x.title} ${x.player || ''}`.toLowerCase().includes(q)));
+  const c = r.counts;
+  const tile = (label, val, sub) => el('div', { class: 'tile' }, el('div', { class: 'tv' }, val), el('div', { class: 'tl' }, label), sub ? el('div', { class: 'ts' }, sub) : null);
+  const hoursDecided = r.items.reduce((n, x) => n + (x.seconds || 0), 0);
+  const tiles = el('div', { class: 'tiles' },
+    tile('Reviews', c.total || 0, `${hours(hoursDecided)} of projects`),
+    tile('Approved', c.approved || 0, c.total ? `${Math.round(((c.approved || 0) / c.total) * 100)}%` : ''),
+    tile('Changes', c.changes || 0, ''),
+    tile('Rejected', c.rejected || 0, ''),
+    (c.fraud || c.admin) ? tile('Moved on', (c.fraud || 0) + (c.admin || 0), `${c.fraud || 0} to fraud · ${c.admin || 0} to admin`) : null,
+    r.week ? tile('This week', r.week.total, r.week.rank ? `#${r.week.rank} of ${r.week.reviewers} reviewers` : 'not on the board yet') : null);
+
+  const chips = el('div', { class: 'buckets rv-chips', role: 'group', 'aria-label': 'Decision' },
+    [['all', 'All', c.total || 0], ...Object.entries(DECISION).filter(([k]) => c[k]).map(([k, [label]]) => [k, label, c[k]])].map(([k, label, n]) =>
+      el('button', { 'aria-pressed': String(f === k), onclick: () => { state.reviewsFilter = k; renderMyReviews(); } }, label, el('span', { class: 'n' }, n))));
+  const search = el('input', { type: 'search', class: 'rv-search', placeholder: 'Filter by title or player', 'aria-label': 'Filter reviews',
+    oninput: (e) => { state.reviewsSearch = e.target.value; const pos = e.target.selectionStart; renderMyReviews(); const i = document.querySelector('.rv-search'); i.focus(); i.setSelectionRange(pos, pos); } });
+  search.value = state.reviewsSearch || '';
+
+  const site = (state.status && state.status.site) || 'https://terra.hackclub.com';
+  const list = rows.length
+    ? el('ol', { class: 'rv-list' }, rows.map((x) => {
+      const [label, tone] = DECISION[x.decision] || [x.decision, 'warn'];
+      return el('li', {},
+        el('span', { class: `tag ${tone}` }, label),
+        el('div', { class: 'rv-main' },
+          el('div', { class: 'rv-title' }, x.title),
+          el('div', { class: 'rv-meta' }, [x.player, x.seconds ? hours(x.seconds) : null, (x.platforms || []).join(', ') || null,
+            x.multiplier ? `${x.multiplier}x` : null, x.viaBlanche ? 'via Blanche' : null].filter(Boolean).join(' · '))),
+        el('div', { class: 'rv-side' },
+          el('span', { class: 'rv-when', title: x.decidedAt ? new Date(x.decidedAt).toLocaleString() : '' }, x.decidedAt ? agoText(x.decidedAt) : '—'),
+          el('span', { class: 'rv-links' }, ext(`${site}/admin/review/${x.id}`, 'Terra'),
+            el('button', { class: 'link', onclick: () => { state.view = null; select(x.id); } }, 'Blanche'))));
+    }))
+    : el('p', { class: 'muted' }, r.items.length ? 'Nothing matches.' : 'No reviews found for your account yet.');
+
+  $('#detail').replaceChildren(...[backBar(),
+    el('div', { class: 'head' }, el('h1', {}, 'My reviews'),
+      el('div', { class: 'meta' }, r.me.username ? el('span', {}, r.me.username) : null,
+        el('span', {}, `updated ${agoText(r.fetchedAt)}`), el('button', { class: 'link', onclick: () => openMyReviews(true) }, 'Refresh'))),
+    r.unmatched ? el('div', { class: 'problems' }, `Terra listed decisions, but none under your name (${r.me.username}). Its lists name reviewers like: ${r.unmatched.join(', ')}. Tell Blanche's maintainer if one of those is you.`) : null,
+    r.errors && r.errors.length ? el('div', { class: 'problems' }, `Some of Terra didn't answer: ${r.errors.join('; ')}.`) : null,
+    el('div', { class: 'card' }, tiles, chips, search, list),
+    el('p', { class: 'muted small' }, "From Terra's approved, changes and rejected lists, plus what Blanche sent for you. Terra's approved list only reaches back so far, its changes list only holds ships still waiting on the player, and moves to fraud or an admin only show up if you made them through Blanche.")].filter(Boolean));
+}
+$('#reviews-btn').addEventListener('click', () => openMyReviews(false));
 
 // ---------- commit evidence (Introspect-style) ----------
 const KIND_TAG = {

@@ -281,3 +281,34 @@ test('snippets and checklist save, refuse bad input, and reset', async () => {
   await post('/api/settings', { resetLibrary: true });
   assert.deepEqual((await get('/api/status')).snippets, before.snippets);
 });
+
+test('my reviews: only this reviewer\'s decisions, plus what Blanche sent (fraud moves too)', async () => {
+  // a live move to fraud through Blanche: not in Terra's decided lists, so it comes from Blanche's record
+  const sid = uuid(10);
+  const sent = await post(`/api/decide/${sid}`, { verdict: 'fraud', note: 'Same repo was shipped to Summer of Making.', dryRun: false });
+  assert.equal(sent.status, 200);
+
+  const r = await get('/api/my-reviews?fresh=1');
+  assert.equal(r.me.username, 'demo-reviewer');
+  assert.ok(!r.items.some((x) => x.title === 'Cloud Notes' || x.title === 'Bug Hunt'), 'another reviewer\'s decisions leaked in');
+  for (const t of ['Rocket Garden', 'Tide Clock', 'Pong 3D', 'Homework Helper', 'Lofi Radio']) assert.ok(r.items.some((x) => x.title === t), t);
+  const fraud = r.items.find((x) => x.id === sid);
+  assert.equal(fraud.decision, 'fraud');
+  assert.equal(fraud.title, 'Synth Pad');
+  assert.equal(fraud.player, 'liam');
+  assert.ok(fraud.viaBlanche);
+  // newest first
+  const t = r.items.map((x) => Date.parse(x.decidedAt));
+  assert.deepEqual(t, t.slice().sort((a, b) => b - a));
+  assert.equal(r.counts.approved, r.items.filter((x) => x.decision === 'approved').length);
+  assert.equal(r.week.key, '2026-W50');
+  assert.equal(r.unmatched, null);
+});
+
+test('my reviews: decider names match by username, display name or id, in any case', () => {
+  const { identities, deciderNames } = require('../server/reviews');
+  const ids = identities({ user: { id: 'U1', username: 'evan_xavier', displayName: 'exd' } });
+  assert.ok(deciderNames({ decidedBy: 'Evan_Xavier' }).some((n) => ids.has(n)));
+  assert.ok(deciderNames({ decidedBy: { id: 'u1' } }).some((n) => ids.has(n)));
+  assert.ok(!deciderNames({ decidedBy: 'someone_else' }).some((n) => ids.has(n)));
+});

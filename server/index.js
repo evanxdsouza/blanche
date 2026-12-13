@@ -10,6 +10,7 @@ const { Terra, SITE, MAX_VIDEO, videoUrlFrom } = require('./terra');
 const { GitHub } = require('./github');
 const { checkDemo } = require('./demo-check');
 const { Analyzer, shipProblems, decisionSteps, approveProblems } = require('./analyze');
+const { myReviews, recordReview } = require('./reviews');
 const { DEFAULTS } = require('./rules');
 const { RoundStore } = require('./rounds');
 const { DEFAULT_SNIPPETS, DEFAULT_CHECKLIST, cleanSnippets, cleanChecklist } = require('./library');
@@ -20,6 +21,7 @@ const DATA = process.env.BLANCHE_DATA || path.join(ROOT, '.blanche');
 const CONFIG = path.join(DATA, 'config.json');
 const LOG = path.join(DATA, 'writes.jsonl');
 const IGNORED = path.join(DATA, 'ignored.json');
+const REVIEWS = path.join(DATA, 'reviews.jsonl');
 const VIDEOS = path.join(DATA, 'videos');
 const ROUNDS = path.join(DATA, 'rounds.json');
 const DEMO = process.argv.includes('--demo') || process.env.BLANCHE_DEMO === '1';
@@ -267,6 +269,7 @@ async function api(req, res, url) {
     }
     analyzer.cache.delete(x[1]);
     if (verdict === 'changes') rememberRound(d, scanned, note, b.findingIds);
+    noteReview(d, verdict);
     return send(res, 200, { dryRun: false, done });
   }
 
@@ -302,6 +305,15 @@ async function api(req, res, url) {
     saveConfig(config);
     wire();
     return send(res, 200, { ok: true });
+  }
+
+  // Everything this reviewer decided (Terra's decided lists + what Blanche sent). Cached for a minute:
+  // it reads three full lists from Terra.
+  if (p === '/api/my-reviews' && req.method === 'GET') {
+    if (!reviewsCache || url.searchParams.get('fresh') === '1' || Date.now() - reviewsCache.at > 60e3) {
+      reviewsCache = { at: Date.now(), data: await myReviews({ terra, reviewsFile: REVIEWS, logFile: LOG }) };
+    }
+    return send(res, 200, { ...reviewsCache.data, fetchedAt: new Date(reviewsCache.at).toISOString() });
   }
 
   if (p === '/api/log' && req.method === 'GET') {
@@ -350,8 +362,22 @@ async function approve(res, sid, b, note) {
   }
   dropVideo(form.videoId);
   analyzer.cache.delete(sid);
+  noteReview(d, 'approve', { multiplier: Number(form.multiplier), deflationSeconds: Math.round(Number(form.deflationSeconds || 0)) });
   return send(res, 200, { dryRun: false, done });
 }
+
+// The history ("My reviews") gets the title and player of everything Blanche decides, fraud moves included.
+function noteReview(d, verdict, extra = {}) {
+  const s = d.shipment || {};
+  const p = d.project || {};
+  recordReview(REVIEWS, {
+    id: s.id, title: s.title || p.title || '(untitled)', player: (d.maker || {}).username || null,
+    seconds: s.hackatimeSeconds || 0, weekNumber: s.weekNumber ?? null, platforms: s.platforms || [],
+    decision: verdict, decidedAt: new Date().toISOString(), ...extra,
+  });
+  reviewsCache = null;
+}
+let reviewsCache = null; // { at, data }
 
 function summaryOf(a) {
   const r = a.resubmission;

@@ -155,6 +155,7 @@ class Terra {
   }
 
   me() { return this.get('/auth/me'); }
+  stats() { return this.get('/review/stats'); }
   counts() { return this.get('/review/counts'); }
   weeks() { return this.get('/review/weeks'); }
   async queue(queue = 'review', filter = 'waiting') {
