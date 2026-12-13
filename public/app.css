@@ -391,6 +391,7 @@ dialog h4 { margin: 16px 0 6px; }
 .rv-main { min-width: 0; }
 .rv-title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rv-meta { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rv-later { font-size: 12px; color: var(--changes); }
 .rv-side { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; font-size: 12px; }
 .rv-when { color: var(--muted); white-space: nowrap; }
 .rv-links { display: flex; gap: 6px; align-items: center; }

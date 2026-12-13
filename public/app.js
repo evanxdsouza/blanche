@@ -486,6 +486,15 @@ const agoText = (x) => {
   return m < 60 ? `${Math.max(1, m)}m ago` : h < 36 ? `${h}h ago` : d < 14 ? `${d}d ago` : new Date(x).toLocaleDateString([], { month: 'short', day: 'numeric' });
 };
 
+// What happened to the ship after your decision, when that's different from what you decided.
+const OUTCOME = { completed: ['approved', 'Approved later'], rejected: ['rejected', 'Rejected later'], changes_requested: ['changes', 'Waiting on the player'] };
+function laterOutcome(x) {
+  const o = OUTCOME[x.outcome];
+  if (!o) return null;
+  if (o[0] === x.decision) return x.decision === 'changes' ? o[1] : null;
+  return o[1];
+}
+
 async function openMyReviews(fresh) {
   state.view = 'reviews';
   state.selected = null;
@@ -536,7 +545,8 @@ function renderMyReviews() {
         el('div', { class: 'rv-main' },
           el('div', { class: 'rv-title' }, x.title),
           el('div', { class: 'rv-meta' }, [x.player, x.seconds ? hours(x.seconds) : null, (x.platforms || []).join(', ') || null,
-            x.multiplier ? `${x.multiplier}x` : null, x.viaBlanche ? 'via Blanche' : null].filter(Boolean).join(' · '))),
+            x.multiplier ? `${x.multiplier}x` : null, x.viaBlanche ? 'via Blanche' : null].filter(Boolean).join(' · ')),
+          laterOutcome(x) ? el('div', { class: 'rv-later' }, laterOutcome(x)) : null),
         el('div', { class: 'rv-side' },
           el('span', { class: 'rv-when', title: x.decidedAt ? new Date(x.decidedAt).toLocaleString() : '' }, x.decidedAt ? agoText(x.decidedAt) : '—'),
           el('span', { class: 'rv-links' }, ext(`${site}/admin/review/${x.id}`, 'Terra'),

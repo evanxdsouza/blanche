@@ -60,6 +60,9 @@ async function myReviews({ terra, reviewsFile, logFile }) {
         id: i.id, title: i.title || i.projectTitle || '(untitled)', player: i.username || null, seconds: i.seconds || 0,
         weekNumber: i.weekNumber ?? null, platforms: i.platforms || [], decision: VERDICT[i.decision] || decision,
         decidedAt: i.decidedAt || null, source: 'terra',
+        // where the ship ended up, which can differ from your decision (e.g. you asked for changes and it
+        // was rejected later): completed / rejected / changes_requested / ...
+        outcome: i.status || null,
       });
     }
   }
